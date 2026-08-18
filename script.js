@@ -25,6 +25,24 @@ L.control.layers({
 let allMarkers = [];
 let nextId = 1;
 
+// ============ КАТЕГОРИИ И ФИЛЬТРЫ ============
+const categories = [
+    { emoji: '🏠', name: 'Дом' },
+    { emoji: '🏢', name: 'Работа' },
+    { emoji: '🍽️', name: 'Рестораны' },
+    { emoji: '☕', name: 'Кафе' },
+    { emoji: '🛒', name: 'Магазины' },
+    { emoji: '🏥', name: 'Здоровье' },
+    { emoji: '🎓', name: 'Образование' },
+    { emoji: '🎭', name: 'Развлечения' },
+    { emoji: '🌳', name: 'Природа' },
+    { emoji: '🚇', name: 'Транспорт' },
+    { emoji: '🏨', name: 'Отели' },
+    { emoji: '📍', name: 'Другое' }
+];
+
+let activeFilters = [];
+
 // ============ СОЗДАНИЕ ИКОНКИ ============
 function createIcon(emoji) {
     return L.divIcon({
@@ -76,6 +94,7 @@ function deletePlace(id) {
     localStorage.setItem('userPlaces', JSON.stringify(filtered));
     
     map.closePopup();
+    updateSidebar();
     showMessage('Место удалено 🗑️', 'success');
 }
 
@@ -100,24 +119,73 @@ async function loadPlaces() {
     });
     // Пересохраняем с актуальными ID
     localStorage.setItem('userPlaces', JSON.stringify(localPlaces));
+    
+    updateSidebar();
 }
 
 // ============ ФОРМА ДОБАВЛЕНИЯ ============
-const form = document.getElementById('add-place-form');
-const messageDiv = document.getElementById('message');
+const form = document.getElementById('add-form');
+const toast = document.getElementById('toast');
+
+// Режим добавления
+let addMode = false;
+let tempCoords = null;
+
+document.getElementById('btn-add-mode').addEventListener('click', function() {
+    addMode = !addMode;
+    this.classList.toggle('active', addMode);
+    document.getElementById('hint').style.display = addMode ? 'block' : 'none';
+    map.getContainer().style.cursor = addMode ? 'crosshair' : '';
+    if (addMode) {
+        document.getElementById('modal-overlay').style.display = 'flex';
+        tempCoords = null;
+        document.getElementById('inp-coords').value = '';
+    } else {
+        document.getElementById('modal-overlay').style.display = 'none';
+    }
+});
+
+document.getElementById('btn-close-modal').addEventListener('click', function() {
+    addMode = false;
+    document.getElementById('btn-add-mode').classList.remove('active');
+    document.getElementById('modal-overlay').style.display = 'none';
+    document.getElementById('hint').style.display = 'none';
+    map.getContainer().style.cursor = '';
+});
+
+document.getElementById('modal-overlay').addEventListener('click', function(e) {
+    if (e.target === this) {
+        document.getElementById('btn-close-modal').click();
+    }
+});
+
+// Клик по карте для выбора координат
+map.on('click', function(e) {
+    if (addMode) {
+        tempCoords = [e.latlng.lat, e.latlng.lng];
+        document.getElementById('inp-coords').value = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
+    }
+});
 
 form.addEventListener('submit', function(e) {
     e.preventDefault();
     
-    const name = document.getElementById('place-name').value.trim();
-    const type = document.getElementById('place-type').value;
-    const coordsRaw = document.getElementById('place-coords').value.trim();
-    const photo = document.getElementById('place-photo').value.trim();
-    const description = document.getElementById('place-desc').value.trim();
+    const name = document.getElementById('inp-name').value.trim();
+    const categoryPicker = document.querySelector('#category-picker .category-btn.selected');
+    const type = categoryPicker ? categoryPicker.dataset.emoji : '📍';
+    const coordsRaw = document.getElementById('inp-coords').value.trim();
+    const photo = document.getElementById('inp-photo').value.trim();
+    const description = document.getElementById('inp-desc').value.trim();
     
-    const coordsArray = coordsRaw.split(',').map(c => parseFloat(c.trim()));
+    let coordsArray;
+    if (tempCoords) {
+        coordsArray = tempCoords;
+    } else {
+        coordsArray = coordsRaw.split(',').map(c => parseFloat(c.trim()));
+    }
+    
     if (coordsArray.length !== 2 || isNaN(coordsArray[0]) || isNaN(coordsArray[1])) {
-        showMessage('Ошибка: координаты в формате 55.75, 37.61', 'error');
+        showMessage('Ошибка: выберите точку на карте или введите координаты', 'error');
         return;
     }
     
@@ -132,13 +200,18 @@ form.addEventListener('submit', function(e) {
     
     map.setView(newPlace.coords, 14);
     form.reset();
+    document.getElementById('btn-close-modal').click();
+    updateSidebar();
     showMessage('Место добавлено! ✅', 'success');
 });
 
-function showMessage(text, type) {
-    messageDiv.textContent = text;
-    messageDiv.className = `message ${type}`;
-    setTimeout(() => { messageDiv.className = 'message'; }, 4000);
+function showMessage(text, type = 'info') {
+    toast.textContent = text;
+    toast.className = `toast ${type} show`;
+    setTimeout(() => { 
+        toast.className = 'toast'; 
+        toast.textContent = '';
+    }, 3000);
 }
 
 // ============ ПОИСК ============
@@ -176,6 +249,10 @@ document.getElementById('btn-export').addEventListener('click', function() {
 });
 
 // ============ ИМПОРТ ИЗ ФАЙЛА ============
+document.getElementById('btn-import').addEventListener('click', function() {
+    document.getElementById('import-file').click();
+});
+
 document.getElementById('import-file').addEventListener('change', function(e) {
     const file = e.target.files[0];
     if (!file) return;
@@ -199,6 +276,7 @@ document.getElementById('import-file').addEventListener('change', function(e) {
                 }
             });
             
+            updateSidebar();
             showMessage(`Импортировано мест: ${count} 📤`, 'success');
         } catch (err) {
             showMessage('Ошибка: неверный формат файла', 'error');
@@ -298,6 +376,121 @@ function getDistance(p1, p2) {
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
 }
 
+// ============ ИНИЦИАЛИЗАЦИЯ КАТЕГОРИЙ И ФИЛЬТРОВ ============
+function initCategoryPicker() {
+    const picker = document.getElementById('category-picker');
+    if (!picker) return;
+    
+    picker.innerHTML = categories.map(cat => `
+        <button type="button" class="category-btn" data-emoji="${cat.emoji}" data-name="${cat.name}">
+            ${cat.emoji} ${cat.name}
+        </button>
+    `).join('');
+    
+    // Выбор категории
+    picker.querySelectorAll('.category-btn').forEach(btn => {
+        btn.addEventListener('click', function() {
+            picker.querySelectorAll('.category-btn').forEach(b => b.classList.remove('selected'));
+            this.classList.add('selected');
+        });
+    });
+    
+    // Выбрать первую категорию по умолчанию
+    const firstBtn = picker.querySelector('.category-btn');
+    if (firstBtn) firstBtn.classList.add('selected');
+}
+
+function initFilters() {
+    const filtersContainer = document.getElementById('filters');
+    if (!filtersContainer) return;
+    
+    filtersContainer.innerHTML = categories.map(cat => `
+        <label class="filter-item">
+            <input type="checkbox" value="${cat.emoji}" checked>
+            ${cat.emoji}
+        </label>
+    `).join('');
+    
+    // Обработчик фильтров
+    filtersContainer.querySelectorAll('input[type="checkbox"]').forEach(checkbox => {
+        checkbox.addEventListener('change', function() {
+            applyFilters();
+        });
+    });
+}
+
+function applyFilters() {
+    const filtersContainer = document.getElementById('filters');
+    if (!filtersContainer) return;
+    
+    activeFilters = [];
+    filtersContainer.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => {
+        activeFilters.push(cb.value);
+    });
+    
+    allMarkers.forEach(({ marker, data }) => {
+        if (activeFilters.includes(data.type) || activeFilters.length === categories.length) {
+            if (!map.hasLayer(marker)) {
+                marker.addTo(map);
+            }
+        } else {
+            map.removeLayer(marker);
+        }
+    });
+}
+
+// ============ БОКОВАЯ ПАНЕЛЬ ============
+function renderSidebar() {
+    const placesList = document.getElementById('places-list');
+    if (!placesList) return;
+    
+    if (allMarkers.length === 0) {
+        placesList.innerHTML = '<p class="empty-message">Нет сохранённых мест</p>';
+        return;
+    }
+    
+    placesList.innerHTML = allMarkers.map(({ id, data }) => `
+        <div class="place-item" data-id="${id}">
+            <div class="place-icon">${data.type || '📍'}</div>
+            <div class="place-info">
+                <div class="place-name">${data.name}</div>
+                <div class="place-coords-small">${data.coords[0].toFixed(4)}, ${data.coords[1].toFixed(4)}</div>
+            </div>
+            <button class="btn-delete-small" onclick="deletePlace(${id})">✕</button>
+        </div>
+    `).join('');
+    
+    // Клик по элементу списка
+    placesList.querySelectorAll('.place-item').forEach(item => {
+        item.addEventListener('click', function(e) {
+            if (e.target.classList.contains('btn-delete-small')) return;
+            const id = parseInt(this.dataset.id);
+            const markerData = allMarkers.find(m => m.id === id);
+            if (markerData) {
+                map.setView(markerData.data.coords, 14);
+                markerData.marker.openPopup();
+            }
+        });
+    });
+}
+
+function toggleSidebar() {
+    const sidebar = document.getElementById('sidebar');
+    const openBtn = document.getElementById('btn-open-sidebar');
+    if (sidebar && openBtn) {
+        sidebar.classList.toggle('open');
+        openBtn.style.display = sidebar.classList.contains('open') ? 'none' : 'block';
+    }
+}
+
+document.getElementById('btn-toggle-sidebar')?.addEventListener('click', toggleSidebar);
+document.getElementById('btn-open-sidebar')?.addEventListener('click', toggleSidebar);
+
+// ============ ОБНОВЛЕНИЕ СПИСКА МЕСТ ПРИ ИЗМЕНЕНИЯХ ============
+function updateSidebar() {
+    renderSidebar();
+}
+
 // ============ СТАРТ ============
 
 // Регистрация Service Worker для PWA
@@ -309,4 +502,10 @@ if ('serviceWorker' in navigator) {
     });
 }
 
-loadPlaces();
+// Инициализация категорий и фильтров
+initCategoryPicker();
+initFilters();
+
+loadPlaces().then(() => {
+    updateSidebar();
+});
